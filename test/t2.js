@@ -1,0 +1,10 @@
+const pw=require('/usr/local/lib/pnpm/5/.pnpm/playwright-core@1.59.1/node_modules/playwright-core');
+(async()=>{ const b=await pw.chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--autoplay-policy=no-user-gesture-required','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+ const p=await (await b.newContext({viewport:{width:1280,height:360},deviceScaleFactor:1,locale:'de-DE'})).newPage(); const errs=[]; p.on('pageerror',e=>errs.push(e.message)); p.on('console',m=>{ if(m.type()==='error'&&!m.text().includes('404')) errs.push(m.text()); });
+ await p.goto('http://localhost:18720/index.html'); await p.waitForTimeout(500);
+ const [fc]=await Promise.all([p.waitForEvent('filechooser'),p.click('[data-pick=video]')]); await fc.setFiles('clip.mp4'); await p.waitForTimeout(1200);
+ await p.evaluate(()=>{ Player.el.pause(); Player.act('depth'); }); await p.waitForTimeout(500);
+ console.log(await p.evaluate(()=>[Player.R.outputMode(),Player.R.o.depthMode]));
+ await p.screenshot({path:'/workspace/duoscope/shots/12_fullsbs_light.png'});
+ await p.evaluate(()=>{ Player.setOpt('output','wiggle'); }); await p.waitForTimeout(300); await p.screenshot({path:'/tmp/wig.png'});
+ console.log('errs',errs); await b.close(); })();

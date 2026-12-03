@@ -1,0 +1,46 @@
+// Texte – Deutsch zuerst, Englisch vorbereitet (für spätere Store-Veröffentlichung)
+'use strict';
+const I18N={
+de:{
+ appSub:'3D & VR für AR-Brillen', play:'Video in 3D', playD:'Filme vom Handy direkt in 3D – ohne doppelte Dateien',
+ album:'3D-Fotoalbum', albumD:'Fotos mit KI-Tiefe in 3D ansehen und speichern', cinema:'Virtuelles Kino', cinemaD:'Großer dunkler Kinosaal mit Leinwand',
+ vr:'180° / 360° VR', vrD:'Rundum-Videos und -Fotos mit Umsehen', convert:'Video umwandeln', convertD:'2D-Video in beste 3D-Qualität als SBS-Datei',
+ settings:'Einstellungen', help:'Anleitung', back:'Zurück', extFound:'Brille als eigenes Display erkannt', extUse:'Bild auf die Brille, Handy als Fernbedienung',
+ scene:'Szene', s_screen:'Leinwand', s_cinema:'Kino', s_sphere360:'360°', s_sphere180:'180°',
+ depth:'3D', d0:'Aus', d1:'Leicht', d2:'KI', format:'Format', f_mono:'2D', 'f_sbs-half':'SBS halb', 'f_sbs-full':'SBS voll', 'f_tb-half':'Oben/Unten', 'f_tb-full':'O/U voll',
+ k_strength:'Tiefe', k_focus:'Tiefen-Ebene', k_dist:'Leinwand-Abstand', k_size:'Bildgröße', k_seat:'Sitzreihe', k_fov:'Sichtfeld', k_bright:'Helligkeit', k_zoom:'Zoom',
+ swap:'Augen tauschen', gyro:'Handy-Bewegung', recenter:'Zentrieren', subs:'Untertitel (.srt)', subsOff:'Untertitel aus', toGlasses:'Auf die Brille',
+ output:'Ausgabe', o_auto:'Auto (SBS)', o_half:'SBS halb (Spiegeln)', o_full:'SBS voll (3840×1080)', o_2d:'2D (ohne Brille)', o_anaglyph:'Rot/Cyan-Brille', o_wiggle:'Wackel-3D',
+ aiLoading:'KI-Tiefe wird geladen …', aiOn:'KI-Tiefe aktiv', aiErr:'KI-Tiefe nicht verfügbar', resume:'Weiter bei', fromStart:'Von vorn',
+ addPhotos:'Fotos hinzufügen', slideshow:'Diashow', saveSbs:'Als 3D-Bild speichern', saved:'Gespeichert in', saveFail:'Speichern fehlgeschlagen', emptyAlbum:'Noch keine Fotos. Tippe auf „Fotos hinzufügen“.',
+ processing:'Verarbeite', del:'Löschen', delQ:'Foto aus dem Album entfernen? (Originaldatei bleibt erhalten)',
+ pickVideo:'Video auswählen (MP4/MOV)', start:'Umwandlung starten', stop:'Stoppen & speichern', cancel:'Abbrechen', quality:'Qualität', q_fast:'Schnell (Tiefe jedes 3. Bild)', q_best:'Beste (Tiefe jedes Bild)',
+ outFmt:'Zielformat', of_half:'SBS halb 1920×1080 (passt überall)', of_full:'SBS voll 3840×1080 (beste Schärfe)', eta:'Rest ca.', done:'Fertig! Gespeichert in', convErr:'Umwandlung nicht möglich',
+ lang:'Sprache', aiRes:'KI-Qualität live', r_spar:'Spar (kühl)', r_mid:'Mittel', r_high:'Hoch (warm)', aiEvery:'KI-Takt live', every:'alle', gyro360:'Handy-Bewegung bei 360°/180°', gyroCin:'Handy-Bewegung im Kino', on:'An', off:'Aus',
+ tapHint:'Tippen = Menü · Doppeltipp links/rechts = 10 s · Wischen = spulen/umsehen', glassesHint:'Brille: Helligkeitstaste 1,5 s halten = 3D-Modus',
+ noWebgl:'Dieses Gerät unterstützt kein WebGL2.', unsupported:'Dieses Video kann das Handy nicht abspielen (Codec?).', image:'Bild', video:'Video', prev:'Zurück', next:'Weiter',
+ depthCalc:'Tiefe wird berechnet …', nativePick:'Alternativer Dateizugriff (falls Videos nicht starten)', tryNative:'Tipp: Einstellungen → Alternativer Dateizugriff.', photo3d:'Foto in 3D', stereoPhoto:'3D-Foto (SBS)'
+},
+en:{
+ appSub:'3D & VR for AR glasses', play:'3D video', playD:'Watch your phone videos in 3D – no duplicate files',
+ album:'3D photo album', albumD:'View and save photos in 3D with AI depth', cinema:'Virtual cinema', cinemaD:'Big dark theater with a huge screen',
+ vr:'180° / 360° VR', vrD:'Immersive videos and photos, look around', convert:'Convert video', convertD:'Turn 2D video into best-quality 3D SBS file',
+ settings:'Settings', help:'Guide', back:'Back', extFound:'Glasses detected as separate display', extUse:'Picture on glasses, phone as remote',
+ scene:'Scene', s_screen:'Screen', s_cinema:'Cinema', s_sphere360:'360°', s_sphere180:'180°',
+ depth:'3D', d0:'Off', d1:'Light', d2:'AI', format:'Format', f_mono:'2D', 'f_sbs-half':'Half SBS', 'f_sbs-full':'Full SBS', 'f_tb-half':'Top/Bottom', 'f_tb-full':'Full T/B',
+ k_strength:'Depth', k_focus:'Depth plane', k_dist:'Screen distance', k_size:'Picture size', k_seat:'Seat row', k_fov:'Field of view', k_bright:'Brightness', k_zoom:'Zoom',
+ swap:'Swap eyes', gyro:'Phone motion', recenter:'Recenter', subs:'Subtitles (.srt)', subsOff:'Subtitles off', toGlasses:'Show on glasses',
+ output:'Output', o_auto:'Auto (SBS)', o_half:'Half SBS (mirroring)', o_full:'Full SBS (3840×1080)', o_2d:'2D (no glasses)', o_anaglyph:'Red/cyan glasses', o_wiggle:'Wiggle 3D',
+ aiLoading:'Loading AI depth …', aiOn:'AI depth active', aiErr:'AI depth unavailable', resume:'Resume at', fromStart:'From start',
+ addPhotos:'Add photos', slideshow:'Slideshow', saveSbs:'Save as 3D image', saved:'Saved to', saveFail:'Saving failed', emptyAlbum:'No photos yet. Tap “Add photos”.',
+ processing:'Processing', del:'Delete', delQ:'Remove photo from album? (original file stays)',
+ pickVideo:'Choose video (MP4/MOV)', start:'Start conversion', stop:'Stop & save', cancel:'Cancel', quality:'Quality', q_fast:'Fast (depth every 3rd frame)', q_best:'Best (depth every frame)',
+ outFmt:'Output format', of_half:'Half SBS 1920×1080 (works everywhere)', of_full:'Full SBS 3840×1080 (sharpest)', eta:'Remaining ~', done:'Done! Saved to', convErr:'Conversion not possible',
+ lang:'Language', aiRes:'Live AI quality', r_spar:'Eco (cool)', r_mid:'Medium', r_high:'High (warm)', aiEvery:'Live AI interval', every:'every', gyro360:'Phone motion in 360°/180°', gyroCin:'Phone motion in cinema', on:'On', off:'Off',
+ tapHint:'Tap = menu · double-tap left/right = 10 s · swipe = seek/look', glassesHint:'Glasses: hold the 3D/brightness button to enable 3D mode',
+ noWebgl:'This device does not support WebGL2.', unsupported:'This phone cannot play this video (codec?).', image:'Image', video:'Video', prev:'Previous', next:'Next',
+ depthCalc:'Computing depth …', nativePick:'Alternative file access (if videos fail)', tryNative:'Tip: Settings → Alternative file access.', photo3d:'Photo in 3D', stereoPhoto:'3D photo (SBS)'
+}};
+let LANG=(()=>{ try{ const s=JSON.parse(localStorage.getItem('duo_settings')||'{}'); if(s.lang) return s.lang; }catch(e){} return (navigator.language||'de').startsWith('de')?'de':'en'; })();
+function t(k){ return (I18N[LANG]&&I18N[LANG][k])||I18N.de[k]||k; }
+function applyI18n(root){ (root||document).querySelectorAll('[data-i18n]').forEach(e=>{ e.textContent=t(e.dataset.i18n); }); }

@@ -1,0 +1,6 @@
+android/build/
+android/*.apk
+android/*.idsig
+work/node_modules/
+test/*.mp4
+test/*.log

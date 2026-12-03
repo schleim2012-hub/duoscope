@@ -1,0 +1,451 @@
+package de.schleim.duoscope;
+
+import android.app.Activity;
+import android.app.Presentation;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+
+public class MainActivity extends Activity {
+  static final String HOST = "appassets.androidplatform.net";
+  static final String ORIGIN = "https://" + HOST;
+  WebView web;
+  FrameLayout root;
+  ValueCallback<Uri[]> fileCb;
+  final ArrayList<Uri> media = new ArrayList<>();
+  final ArrayList<String> mediaMime = new ArrayList<>();
+  final Map<Integer, ParcelFileDescriptor> saves = new HashMap<>();
+  final Map<Integer, Uri> saveUris = new HashMap<>();
+  final Map<Integer, String> saveNames = new HashMap<>();
+  int saveSeq = 1;
+  Handler ui = new Handler(Looper.getMainLooper());
+  DisplayManager dm;
+  Presentation pres;
+  View remote;
+  TextView rTitle, rTime;
+  SeekBar rSeek;
+  boolean rSeeking = false;
+
+  @Override protected void onCreate(Bundle b) {
+    super.onCreate(b);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    if (Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+    WebView.setWebContentsDebuggingEnabled(true);
+    web = new WebView(this);
+    web.setBackgroundColor(Color.BLACK);
+    WebSettings s = web.getSettings();
+    s.setJavaScriptEnabled(true);
+    s.setDomStorageEnabled(true);
+    s.setDatabaseEnabled(true);
+    s.setAllowFileAccess(false);
+    s.setAllowContentAccess(true);
+    s.setMediaPlaybackRequiresUserGesture(false);
+    s.setTextZoom(100);
+    web.addJavascriptInterface(new Bridge(), "Android");
+    web.setWebViewClient(new WebViewClient() {
+      @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+        Uri u = r.getUrl();
+        if (!HOST.equals(u.getHost())) return null;
+        String p = u.getPath();
+        if (p == null || p.equals("/")) p = "/index.html";
+        if (p.startsWith("/media/")) return serveMedia(p, r.getRequestHeaders());
+        return serveAsset(p);
+      }
+      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+        Uri u = r.getUrl();
+        if (HOST.equals(u.getHost())) return false;
+        try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {}
+        return true;
+      }
+    });
+    web.setWebChromeClient(new WebChromeClient() {
+      @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+        if (fileCb != null) fileCb.onReceiveValue(null);
+        fileCb = cb;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        String[] acc = p.getAcceptTypes();
+        ArrayList<String> types = new ArrayList<>();
+        if (acc != null) for (String a : acc) for (String t : a.split(",")) { t = t.trim(); if (t.length() > 0 && t.contains("/")) types.add(t); }
+        if (types.size() == 1) i.setType(types.get(0));
+        else { i.setType("*/*"); if (types.size() > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0])); }
+        if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try { startActivityForResult(i, 41); } catch (Exception e) { fileCb = null; return false; }
+        return true;
+      }
+    });
+    root = new FrameLayout(this);
+    root.setBackgroundColor(Color.BLACK);
+    root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+    setContentView(root);
+    hideBars();
+    handleIntent(getIntent());
+    web.loadUrl(ORIGIN + "/index.html");
+    dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+    dm.registerDisplayListener(new DisplayManager.DisplayListener() {
+      public void onDisplayAdded(int id) { notifyDisplays(); }
+      public void onDisplayRemoved(int id) { if (pres != null && pres.getDisplay().getDisplayId() == id) stopPres(); notifyDisplays(); }
+      public void onDisplayChanged(int id) { notifyDisplays(); }
+    }, ui);
+  }
+
+  Display extDisplay() {
+    Display[] ds = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+    return ds.length > 0 ? ds[0] : null;
+  }
+  String displayInfo() {
+    Display d = extDisplay();
+    if (d == null) return "null";
+    android.graphics.Point pt = new android.graphics.Point();
+    d.getRealSize(pt);
+    return "{\"w\":" + pt.x + ",\"h\":" + pt.y + ",\"name\":" + JSONObject.quote(d.getName()) + ",\"active\":" + (pres != null) + "}";
+  }
+  void notifyDisplays() { js("window.onExtDisplay&&onExtDisplay(" + displayInfo() + ")"); }
+  void js(final String code) { ui.post(new Runnable() { public void run() { if (web != null) web.evaluateJavascript(code, null); } }); }
+
+  // ---------- Presentation (Brille als eigenes Display) ----------
+  void startPres() {
+    Display d = extDisplay();
+    if (d == null || pres != null) return;
+    pres = new Presentation(this, d);
+    pres.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    ((ViewGroup) web.getParent()).removeView(web);
+    pres.setContentView(web);
+    pres.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() { public void onDismiss(android.content.DialogInterface di) { if (pres != null) { pres = null; restoreWeb(); } } });
+    pres.show();
+    root.addView(remote = buildRemote(), new FrameLayout.LayoutParams(-1, -1));
+    js("window.onPresentation&&onPresentation(true)");
+  }
+  void stopPres() {
+    if (pres == null) return;
+    Presentation p = pres; pres = null;
+    try { p.dismiss(); } catch (Exception e) {}
+    restoreWeb();
+  }
+  void restoreWeb() {
+    ViewGroup par = (ViewGroup) web.getParent();
+    if (par != null) par.removeView(web);
+    if (remote != null) { root.removeView(remote); remote = null; }
+    root.addView(web, 0, new FrameLayout.LayoutParams(-1, -1));
+    hideBars();
+    js("window.onPresentation&&onPresentation(false)");
+  }
+  Button btn(LinearLayout row, String label, final String cmd) {
+    Button b = new Button(this);
+    b.setText(label); b.setTextSize(18); b.setAllCaps(false); b.setTextColor(Color.WHITE);
+    b.setBackgroundColor(0xFF1E2230);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1f); lp.setMargins(6, 6, 6, 6);
+    row.addView(b, lp);
+    b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { js("window.remote&&remote(" + JSONObject.quote(cmd) + ")"); } });
+    return b;
+  }
+  LinearLayout row(LinearLayout col, float w) {
+    LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.HORIZONTAL);
+    col.addView(r, new LinearLayout.LayoutParams(-1, 0, w));
+    return r;
+  }
+  View buildRemote() {
+    LinearLayout col = new LinearLayout(this);
+    col.setOrientation(LinearLayout.VERTICAL); col.setBackgroundColor(0xFF0B0D14); col.setPadding(24, 16, 24, 16);
+    rTitle = new TextView(this); rTitle.setTextColor(0xFFB9C3FF); rTitle.setTextSize(16); rTitle.setTypeface(Typeface.DEFAULT_BOLD);
+    rTitle.setText("Duoscope – Fernbedienung (Bild läuft auf der Brille)");
+    col.addView(rTitle);
+    LinearLayout sr = new LinearLayout(this); sr.setGravity(Gravity.CENTER_VERTICAL);
+    rTime = new TextView(this); rTime.setTextColor(Color.WHITE); rTime.setTextSize(14); rTime.setText("0:00 / 0:00");
+    rSeek = new SeekBar(this); rSeek.setMax(1000);
+    rSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+      public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) js("window.remote&&remote('seekFrac'," + (p / 1000.0) + ")"); }
+      public void onStartTrackingTouch(SeekBar s) { rSeeking = true; }
+      public void onStopTrackingTouch(SeekBar s) { rSeeking = false; }
+    });
+    sr.addView(rTime); sr.addView(rSeek, new LinearLayout.LayoutParams(0, -2, 1f));
+    col.addView(sr);
+    LinearLayout r1 = row(col, 1);
+    btn(r1, "⏪ 10 s", "back10"); btn(r1, "⏯ Play/Pause", "toggle"); btn(r1, "10 s ⏩", "fwd10");
+    LinearLayout r2 = row(col, 1);
+    btn(r2, "Tiefe −", "depthDown"); btn(r2, "3D-Modus", "depthMode"); btn(r2, "Tiefe +", "depthUp");
+    LinearLayout r3 = row(col, 1);
+    btn(r3, "Leinwand näher", "distDown"); btn(r3, "Szene", "scene"); btn(r3, "Leinwand weiter", "distUp");
+    LinearLayout r4 = row(col, 1);
+    btn(r4, "Kleiner", "sizeDown"); btn(r4, "Zentrieren", "recenter"); btn(r4, "Größer", "sizeUp");
+    LinearLayout r5 = row(col, 1);
+    btn(r5, "Augen tauschen", "swap"); btn(r5, "Zurück", "back");
+    Button off = btn(r5, "Bild aufs Handy", "noop");
+    off.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { stopPres(); } });
+    // Touchpad für Umsehen (360°/Kino)
+    TextView pad = new TextView(this); pad.setText("Wischen = umsehen · Doppeltipp = Play/Pause"); pad.setGravity(Gravity.CENTER);
+    pad.setTextColor(0xFF6C7393); pad.setBackgroundColor(0xFF141826);
+    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, 0, 1.4f); plp.setMargins(6, 6, 6, 6);
+    col.addView(pad, plp);
+    pad.setOnTouchListener(new View.OnTouchListener() {
+      float lx, ly; long lastUp;
+      public boolean onTouch(View v, MotionEvent e) {
+        switch (e.getActionMasked()) {
+          case MotionEvent.ACTION_DOWN: lx = e.getX(); ly = e.getY(); return true;
+          case MotionEvent.ACTION_MOVE:
+            js("window.remote&&remote('look',[" + (e.getX() - lx) / v.getWidth() + "," + (e.getY() - ly) / v.getHeight() + "])");
+            lx = e.getX(); ly = e.getY(); return true;
+          case MotionEvent.ACTION_UP:
+            long now = System.currentTimeMillis();
+            if (now - lastUp < 300) js("window.remote&&remote('toggle')");
+            lastUp = now; return true;
+        }
+        return false;
+      }
+    });
+    return col;
+  }
+  static String fmt(double s) { int t = (int) Math.max(0, s); int h = t / 3600, m = (t / 60) % 60, sec = t % 60; return (h > 0 ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (sec < 10 ? "0" : "") + sec; }
+
+  // ---------- Dateien (Assets + Medien) ----------
+  static String mimeOf(String p) {
+    String l = p.toLowerCase();
+    if (l.endsWith(".html")) return "text/html";
+    if (l.endsWith(".js") || l.endsWith(".mjs")) return "text/javascript";
+    if (l.endsWith(".css")) return "text/css";
+    if (l.endsWith(".wasm")) return "application/wasm";
+    if (l.endsWith(".png")) return "image/png";
+    if (l.endsWith(".jpg") || l.endsWith(".jpeg")) return "image/jpeg";
+    if (l.endsWith(".svg")) return "image/svg+xml";
+    if (l.endsWith(".json")) return "application/json";
+    if (l.endsWith(".mp4")) return "video/mp4";
+    return "application/octet-stream";
+  }
+  Map<String, String> baseHeaders() {
+    Map<String, String> h = new HashMap<>();
+    h.put("Cross-Origin-Opener-Policy", "same-origin");
+    h.put("Cross-Origin-Embedder-Policy", "require-corp");
+    h.put("Cross-Origin-Resource-Policy", "same-origin");
+    h.put("Cache-Control", "no-cache");
+    return h;
+  }
+  WebResourceResponse serveAsset(String p) {
+    try {
+      InputStream in = getAssets().open("www" + p);
+      String m = mimeOf(p);
+      return new WebResourceResponse(m, m.startsWith("text") ? "utf-8" : null, 200, "OK", baseHeaders(), in);
+    } catch (IOException e) {
+      return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", baseHeaders(), null);
+    }
+  }
+  WebResourceResponse serveMedia(String p, Map<String, String> req) {
+    try {
+      int id = Integer.parseInt(p.substring(7).split("[/.]")[0]);
+      Uri u = media.get(id);
+      AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(u, "r");
+      long len = afd.getLength();
+      if (len < 0) len = querySize(u);
+      String range = null;
+      for (Map.Entry<String, String> e : req.entrySet()) if (e.getKey().equalsIgnoreCase("Range")) range = e.getValue();
+      long start = 0, end = len - 1;
+      if (range != null && range.startsWith("bytes=")) {
+        String[] se = range.substring(6).split("-", -1);
+        if (se[0].length() > 0) start = Long.parseLong(se[0].trim());
+        if (se.length > 1 && se[1].trim().length() > 0) end = Math.min(len - 1, Long.parseLong(se[1].trim()));
+        else if (se[0].length() == 0 && se.length > 1) { start = len - Long.parseLong(se[1].trim()); }
+      }
+      FileInputStream fin = afd.createInputStream();
+      fin.getChannel().position(afd.getStartOffset() + start);
+      InputStream in = new Limited(fin, end - start + 1);
+      Map<String, String> h = baseHeaders();
+      h.put("Accept-Ranges", "bytes");
+      h.put("Content-Length", String.valueOf(end - start + 1));
+      String mime = mediaMime.get(id);
+      if (range != null) {
+        h.put("Content-Range", "bytes " + start + "-" + end + "/" + len);
+        return new WebResourceResponse(mime, null, 206, "Partial Content", h, in);
+      }
+      return new WebResourceResponse(mime, null, 200, "OK", h, in);
+    } catch (Exception e) {
+      return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", baseHeaders(), null);
+    }
+  }
+  static class Limited extends InputStream {
+    InputStream in; long left;
+    Limited(InputStream i, long n) { in = i; left = n; }
+    public int read() throws IOException { if (left <= 0) return -1; int r = in.read(); if (r >= 0) left--; return r; }
+    public int read(byte[] b, int o, int l) throws IOException { if (left <= 0) return -1; int r = in.read(b, o, (int) Math.min(l, left)); if (r > 0) left -= r; return r; }
+    public void close() throws IOException { in.close(); }
+  }
+  long querySize(Uri u) {
+    try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.SIZE}, null, null, null)) { if (c != null && c.moveToFirst()) return c.getLong(0); } catch (Exception e) {}
+    return -1;
+  }
+  String queryName(Uri u) {
+    try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) { if (c != null && c.moveToFirst()) return c.getString(0); } catch (Exception e) {}
+    String s = u.getLastPathSegment(); return s == null ? "Datei" : s;
+  }
+  String registerMedia(Uri u, String mime) {
+    if (mime == null) mime = getContentResolver().getType(u);
+    if (mime == null) mime = "video/mp4";
+    media.add(u); mediaMime.add(mime);
+    int id = media.size() - 1;
+    try {
+      JSONObject o = new JSONObject();
+      String name = queryName(u);
+      o.put("url", ORIGIN + "/media/" + id); o.put("name", name); o.put("mime", mime); o.put("size", querySize(u));
+      return o.toString();
+    } catch (Exception e) { return "null"; }
+  }
+  final ArrayList<String> pending = new ArrayList<>();
+  void handleIntent(Intent i) {
+    if (i == null) return;
+    Uri u = null;
+    if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
+    else if (Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+    if (u == null) return;
+    String j = registerMedia(u, i.getType());
+    synchronized (pending) { pending.add(j); }
+    js("window.onExternalMedia&&onExternalMedia()");
+  }
+  @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); handleIntent(i); }
+
+  class Bridge {
+    @JavascriptInterface public String takeExternalMedia() {
+      synchronized (pending) { JSONArray a = new JSONArray(); for (String s : pending) try { a.put(new JSONObject(s)); } catch (Exception e) {} pending.clear(); return a.toString(); }
+    }
+    @JavascriptInterface public void pickNative(final String mime) {
+      ui.post(new Runnable() { public void run() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE);
+        String[] ts = mime.split(",");
+        if (ts.length == 1) i.setType(ts[0]); else { i.setType("*/*"); i.putExtra(Intent.EXTRA_MIME_TYPES, ts); }
+        try { startActivityForResult(i, 42); } catch (Exception e) {}
+      } });
+    }
+    @JavascriptInterface public String displayInfo() { return MainActivity.this.displayInfo(); }
+    @JavascriptInterface public void startPresentation() { ui.post(new Runnable() { public void run() { startPres(); } }); }
+    @JavascriptInterface public void stopPresentation() { ui.post(new Runnable() { public void run() { stopPres(); } }); }
+    @JavascriptInterface public boolean inPresentation() { return pres != null; }
+    @JavascriptInterface public void status(final String json) {
+      ui.post(new Runnable() { public void run() {
+        if (remote == null) return;
+        try { JSONObject o = new JSONObject(json);
+          double t = o.optDouble("t", 0), d = o.optDouble("d", 0);
+          rTime.setText((o.optBoolean("playing") ? "▶ " : "⏸ ") + fmt(t) + " / " + fmt(d) + "   " + o.optString("info"));
+          rTitle.setText(o.optString("title", "Duoscope"));
+          if (!rSeeking && d > 0) rSeek.setProgress((int) (1000 * t / d));
+        } catch (Exception e) {}
+      } });
+    }
+    @JavascriptInterface public void exitApp() { ui.post(new Runnable() { public void run() { finish(); } }); }
+    // Speichern in Galerie (Movies/Duoscope bzw. Pictures/Duoscope)
+    @JavascriptInterface public int saveBegin(String name, String mime) {
+      try {
+        boolean video = mime.startsWith("video");
+        ContentValues cv = new ContentValues();
+        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, (video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES) + "/Duoscope");
+        cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri col = video ? MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) : MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        Uri u = getContentResolver().insert(col, cv);
+        ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(u, "rw");
+        int id = saveSeq++;
+        saves.put(id, pfd); saveUris.put(id, u); saveNames.put(id, (video ? "Filme" : "Bilder") + "/Duoscope/" + name);
+        return id;
+      } catch (Exception e) { return -1; }
+    }
+    @JavascriptInterface public boolean saveChunk(int id, double pos, String b64) {
+      try {
+        ParcelFileDescriptor pfd = saves.get(id);
+        byte[] data = Base64.decode(b64, Base64.DEFAULT);
+        FileOutputStream fo = new FileOutputStream(pfd.getFileDescriptor());
+        FileChannel ch = fo.getChannel();
+        ch.position((long) pos);
+        ByteBuffer bb = ByteBuffer.wrap(data);
+        while (bb.hasRemaining()) ch.write(bb);
+        return true;
+      } catch (Exception e) { return false; }
+    }
+    @JavascriptInterface public String saveEnd(int id, boolean keep) {
+      try {
+        ParcelFileDescriptor pfd = saves.remove(id);
+        if (pfd != null) pfd.close();
+        Uri u = saveUris.remove(id);
+        if (!keep) { getContentResolver().delete(u, null, null); return ""; }
+        ContentValues cv = new ContentValues(); cv.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        getContentResolver().update(u, cv, null, null);
+        return saveNames.remove(id);
+      } catch (Exception e) { return ""; }
+    }
+  }
+
+  @Override protected void onActivityResult(int req, int res, Intent data) {
+    super.onActivityResult(req, res, data);
+    if (req == 42) {
+      if (res == RESULT_OK && data != null && data.getData() != null) {
+        Uri u = data.getData();
+        try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception e) {}
+        js("window.onNativePicked&&onNativePicked(" + JSONObject.quote(registerMedia(u, null)) + ")");
+      }
+      return;
+    }
+    if (req != 41 || fileCb == null) return;
+    Uri[] out = null;
+    if (res == RESULT_OK && data != null) {
+      if (data.getClipData() != null) {
+        int n = data.getClipData().getItemCount(); out = new Uri[n];
+        for (int k = 0; k < n; k++) out[k] = data.getClipData().getItemAt(k).getUri();
+      } else if (data.getData() != null) out = new Uri[]{data.getData()};
+    }
+    fileCb.onReceiveValue(out); fileCb = null;
+  }
+  void hideBars() {
+    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+  }
+  @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
+  @Override protected void onPause() { super.onPause(); js("window.onAppPause&&onAppPause()"); if (pres == null) web.onPause(); }
+  @Override protected void onResume() { super.onResume(); web.onResume(); notifyDisplays(); }
+  @Override protected void onDestroy() { stopPres(); super.onDestroy(); }
+  @Override public void onBackPressed() {
+    web.evaluateJavascript("window.goBack&&window.goBack()", new ValueCallback<String>() { public void onReceiveValue(String v) { if (!"true".equals(v)) finish(); } });
+  }
+}
