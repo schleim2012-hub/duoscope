@@ -8,6 +8,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
+import android.content.ContentUris;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.util.LruCache;
+import android.util.Size;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.hardware.display.DisplayManager;
@@ -97,6 +104,7 @@ public class MainActivity extends Activity {
         String p = u.getPath();
         if (p == null || p.equals("/")) p = "/index.html";
         if (p.startsWith("/media/")) return serveMedia(p, r.getRequestHeaders());
+        if (p.startsWith("/thumb/")) return serveThumb(p);
         return serveAsset(p);
       }
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -348,7 +356,107 @@ public class MainActivity extends Activity {
   }
   @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); handleIntent(i); }
 
+  // ---------- Galerie (MediaStore) ----------
+  final LruCache<String, byte[]> thumbs = new LruCache<String, byte[]>(24 * 1024 * 1024) { protected int sizeOf(String k, byte[] v) { return v.length; } };
+  Uri mediaUri(String type, long id) {
+    Uri col = "v".equals(type) ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+    return ContentUris.withAppendedId(col, id);
+  }
+  WebResourceResponse serveThumb(String p) {
+    try {
+      String[] a = p.substring(7).split("/");
+      String type = a[0]; long id = Long.parseLong(a[1].replaceAll("[^0-9]", ""));
+      String key = type + id;
+      byte[] data = thumbs.get(key);
+      if (data == null) {
+        Bitmap bm;
+        if (Build.VERSION.SDK_INT >= 29) bm = getContentResolver().loadThumbnail(mediaUri(type, id), new Size(384, 384), null);
+        else bm = "v".equals(type) ? MediaStore.Video.Thumbnails.getThumbnail(getContentResolver(), id, MediaStore.Video.Thumbnails.MINI_KIND, null)
+                                   : MediaStore.Images.Thumbnails.getThumbnail(getContentResolver(), id, MediaStore.Images.Thumbnails.MINI_KIND, null);
+        if (bm == null) throw new IOException("no thumb");
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        bm.compress(Bitmap.CompressFormat.JPEG, 80, bo); bm.recycle();
+        data = bo.toByteArray(); thumbs.put(key, data);
+      }
+      Map<String, String> h = baseHeaders(); h.put("Cache-Control", "max-age=86400");
+      return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new ByteArrayInputStream(data));
+    } catch (Exception e) {
+      return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", baseHeaders(), null);
+    }
+  }
+  boolean hasMediaPerm() {
+    if (Build.VERSION.SDK_INT >= 33) {
+      boolean v = checkSelfPermission("android.permission.READ_MEDIA_VIDEO") == PackageManager.PERMISSION_GRANTED;
+      boolean i = checkSelfPermission("android.permission.READ_MEDIA_IMAGES") == PackageManager.PERMISSION_GRANTED;
+      boolean partial = Build.VERSION.SDK_INT >= 34 && checkSelfPermission("android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == PackageManager.PERMISSION_GRANTED;
+      return v || i || partial;
+    }
+    return checkSelfPermission("android.permission.READ_EXTERNAL_STORAGE") == PackageManager.PERMISSION_GRANTED;
+  }
+  String permState() {
+    if (Build.VERSION.SDK_INT >= 33) {
+      boolean v = checkSelfPermission("android.permission.READ_MEDIA_VIDEO") == PackageManager.PERMISSION_GRANTED;
+      boolean i = checkSelfPermission("android.permission.READ_MEDIA_IMAGES") == PackageManager.PERMISSION_GRANTED;
+      if (v && i) return "full";
+      if (v || i || (Build.VERSION.SDK_INT >= 34 && checkSelfPermission("android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == PackageManager.PERMISSION_GRANTED)) return "partial";
+      return "none";
+    }
+    return hasMediaPerm() ? "full" : "none";
+  }
+  @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+    super.onRequestPermissionsResult(req, perms, res);
+    js("window.onMediaPermission&&onMediaPermission(" + JSONObject.quote(permState()) + ")");
+  }
+  void queryCollection(JSONArray out, boolean video) throws Exception {
+    Uri col = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+    ArrayList<String> cols = new ArrayList<>();
+    cols.add(MediaStore.MediaColumns._ID); cols.add(MediaStore.MediaColumns.DISPLAY_NAME); cols.add(MediaStore.MediaColumns.DATE_ADDED);
+    cols.add(MediaStore.MediaColumns.SIZE); cols.add(MediaStore.MediaColumns.MIME_TYPE); cols.add(MediaStore.MediaColumns.WIDTH); cols.add(MediaStore.MediaColumns.HEIGHT);
+    cols.add(video ? MediaStore.Video.Media.BUCKET_DISPLAY_NAME : MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
+    cols.add(video ? MediaStore.Video.Media.DATE_TAKEN : MediaStore.Images.Media.DATE_TAKEN);
+    if (video) cols.add(MediaStore.Video.Media.DURATION);
+    if (Build.VERSION.SDK_INT >= 29) cols.add(MediaStore.MediaColumns.RELATIVE_PATH);
+    try (Cursor c = getContentResolver().query(col, cols.toArray(new String[0]), null, null, MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
+      if (c == null) return;
+      int n = 0;
+      while (c.moveToNext() && n++ < 20000) {
+        JSONObject o = new JSONObject();
+        long id = c.getLong(0);
+        o.put("t", video ? "v" : "i"); o.put("id", id); o.put("name", c.getString(1));
+        long taken = c.isNull(8) ? 0 : c.getLong(8);
+        o.put("date", taken > 0 ? taken : c.getLong(2) * 1000L);
+        o.put("size", c.getLong(3)); o.put("mime", c.getString(4)); o.put("w", c.getInt(5)); o.put("h", c.getInt(6));
+        o.put("bucket", c.getString(7) == null ? "" : c.getString(7));
+        int k = 9;
+        if (video) { o.put("dur", c.isNull(k) ? 0 : c.getLong(k)); k++; }
+        if (Build.VERSION.SDK_INT >= 29) { String rp = c.getString(k); o.put("path", rp == null ? "" : rp.replaceAll("/$", "")); }
+        o.put("thumb", ORIGIN + "/thumb/" + (video ? "v" : "i") + "/" + id);
+        out.put(o);
+      }
+    }
+  }
+
   class Bridge {
+    @JavascriptInterface public String mediaPermission() { return permState(); }
+    @JavascriptInterface public void requestMediaPermission() {
+      ui.post(new Runnable() { public void run() {
+        if (Build.VERSION.SDK_INT >= 34) requestPermissions(new String[]{"android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"}, 7);
+        else if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_IMAGES"}, 7);
+        else requestPermissions(new String[]{"android.permission.READ_EXTERNAL_STORAGE"}, 7);
+      } });
+    }
+    @JavascriptInterface public void queryMedia(final String kind) {
+      new Thread(new Runnable() { public void run() {
+        JSONArray a = new JSONArray(); String err = "";
+        try { if (!"i".equals(kind)) queryCollection(a, true); if (!"v".equals(kind)) queryCollection(a, false); } catch (Exception e) { err = String.valueOf(e.getMessage()); }
+        final String js = "window.onMediaList&&onMediaList(" + JSONObject.quote(a.toString()) + "," + JSONObject.quote(err) + ")";
+        js(js);
+      } }).start();
+    }
+    @JavascriptInterface public String openMedia(String type, double id) {
+      Uri u = mediaUri(type, (long) id);
+      return registerMedia(u, null);
+    }
     @JavascriptInterface public String takeExternalMedia() {
       synchronized (pending) { JSONArray a = new JSONArray(); for (String s : pending) try { a.put(new JSONObject(s)); } catch (Exception e) {} pending.clear(); return a.toString(); }
     }

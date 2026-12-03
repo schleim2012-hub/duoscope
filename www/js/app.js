@@ -299,12 +299,13 @@ const Album={items:[],urls:[],
     this.items.forEach((it,i)=>{ const u=URL.createObjectURL(it.thumb); this.urls.push(u); const d=document.createElement('div'); d.className='ph'; d.style.backgroundImage=`url(${u})`; d.innerHTML=`<em>${it.layout==='mono'?t('photo3d'):t('stereoPhoto')}</em>`;
       let lp=0; d.onpointerdown=()=>{ lp=setTimeout(async()=>{ lp=-1; if(confirm(t('delQ'))){ await DB.del(it.id); this.render(); } },700); }; d.onpointerup=d.onpointerleave=()=>{ if(lp>0) clearTimeout(lp); };
       d.onclick=()=>{ if(lp===-1) return; this.openAt(i); }; g.appendChild(d); }); },
-  async add(){ const fs=await pickFiles('image/*',true); if(!fs.length) return; const pr=$('#albumProg'); pr.classList.remove('hidden');
+  async add(force){ if(Gallery.native()&&!force){ Gallery.open('album'); return; } const fs=await pickFiles('image/*',true); this.addFiles(fs); },
+  async addFiles(fs){ if(!fs.length) return; const pr=$('#albumProg'); pr.classList.remove('hidden');
     for(let k=0;k<fs.length;k++){ const f=fs[k]; pr.querySelector('span').textContent=`${t('processing')} ${k+1}/${fs.length}: ${f.name}`; pr.querySelector('div').style.width=(100*k/fs.length)+'%';
       try{ await this.importOne(f); }catch(e){ console.error(e); Player.toast&&0; alert(f.name+': '+e.message); } }
     pr.classList.add('hidden'); this.render(); },
   async importOne(f){
-    const bmp=await createImageBitmap(f,{imageOrientation:'from-image'}); let w=bmp.width,h=bmp.height; const k=Math.min(1,3200/Math.max(w,h)); w=Math.round(w*k); h=Math.round(h*k);
+    const bmp=await createImageBitmap(f.lazy?await f.lazy():f,{imageOrientation:'from-image'}); let w=bmp.width,h=bmp.height; const k=Math.min(1,3200/Math.max(w,h)); w=Math.round(w*k); h=Math.round(h*k);
     const c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(bmp,0,0,w,h); bmp.close&&bmp.close();
     const fmt=detectFormat(f.name,w,h); const it={id:Date.now()+'_'+Math.random().toString(36).slice(2,7),name:f.name,created:Date.now(),w,h,layout:fmt.layout,scene:fmt.scene};
     it.img=await new Promise(r=>c.toBlob(r,'image/jpeg',0.92));
@@ -335,7 +336,7 @@ function buildSettings(){
     sel('presAuto',t('extUse'),[['true',t('on')],['false',t('off')]]),
     sel('nativePick',t('nativePick'),[['false',t('off')],['true',t('on')]]),
     sel('lang',t('lang'),[['de','Deutsch'],['en','English']])
-  ].join('')+`<p class="muted small" style="grid-column:1/-1">Duoscope 1.0 · KI-Tiefe: Depth Anything V2 Small (Apache-2.0) · ONNX Runtime Web (MIT)</p>`;
+  ].join('')+`<p class="muted small" style="grid-column:1/-1">Duoscope 1.1 · KI-Tiefe: Depth Anything V2 Small (Apache-2.0) · ONNX Runtime Web (MIT)</p>`;
   f.querySelectorAll('[data-s]').forEach(e=>e.onchange=()=>{ const k=e.dataset.s; let v=e.value; if(v==='true') v=true; else if(v==='false') v=false; else if(!isNaN(+v)&&k!=='lang') v=+v; S[k]=v; saveS(); if(k==='lang'){ LANG=v; applyI18n(); buildSettings(); } });
 }
 function buildHelp(){
@@ -359,7 +360,7 @@ function buildHelp(){
 function boot(){
   applyI18n(); Player.init();
   document.addEventListener('click',e=>{ const g=e.target.closest('[data-go]'); if(g) go(g.dataset.go); if(e.target.closest('[data-back]')) goBack();
-    const p=e.target.closest('[data-pick]'); if(p) pickAndPlay(p.dataset.pick); });
+    const p=e.target.closest('[data-pick]'); if(p){ if(Gallery.native()) Gallery.open(p.dataset.pick); else pickAndPlay(p.dataset.pick); } });
   $('#addPhotos').onclick=()=>Album.add();
   $('#slideBtn').onclick=async()=>{ await Album.render(); if(Album.items.length){ await Album.openAt(0); Player.act('slide'); } };
   const eb=()=>{ $('#extUse').textContent=(S.presAuto?'✓ ':'')+t('extUse'); $('#extUse').classList.toggle('pri',S.presAuto); $('#extUse').classList.toggle('ghost',!S.presAuto); };
@@ -367,8 +368,8 @@ function boot(){
   if(BR){ try{ window.onExtDisplay(JSON.parse(BR.displayInfo())); }catch(e){} window.onExternalMedia(); }
 }
 window.onNativePicked=json=>{ const m=JSON.parse(json); const k=window.__nativeKind; if(!m) return; Player.open({url:m.url,name:m.name,size:m.size,kind:m.mime.startsWith('image')?'image':'video'},{want:k==='vr'?'vr':null,scene:k==='cinema'?'cinema':undefined}); };
-async function pickAndPlay(kind){
-  if(BR&&S.nativePick){ window.__nativeKind=kind; BR.pickNative(kind==='vr'?'video/*,image/*':'video/*'); return; }
+async function pickAndPlay(kind,force){
+  if(BR&&S.nativePick&&!force){ window.__nativeKind=kind; BR.pickNative(kind==='vr'?'video/*,image/*':'video/*'); return; }
   const fs=await pickFiles(kind==='vr'?'video/*,image/*':'video/*'); const f=fs[0]; if(!f) return;
   const url=URL.createObjectURL(f); const isImg=f.type.startsWith('image');
   Player.open({url,name:f.name,size:f.size,kind:isImg?'image':'video'},{want:kind==='vr'?'vr':null,scene:kind==='cinema'?'cinema':undefined});

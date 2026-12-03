@@ -4,7 +4,8 @@ const Conv={file:null,info:null,running:false,stopReq:false,cancelReq:false,
   screen(){ const n=$('#cvNote'); n.textContent=LANG==='de'?'Hinweis: Die KI rechnet jedes Bild einzeln – das dauert. Richtwert auf dem Handy: 1 Minute Film ≈ 10 Min. (Schnell) bis 60 Min. (Beste). „Stoppen & speichern“ behält den fertigen Teil. App dabei im Vordergrund lassen.':'Note: AI processes every frame – this is slow. “Stop & save” keeps the finished part.';
     $('#cvPick').onclick=()=>this.pick(); $('#cvStart').onclick=()=>this.run(); $('#cvStop').onclick=()=>{ this.stopReq=true; }; $('#cvCancel').onclick=()=>{ this.cancelReq=true; };
     if(!('VideoEncoder' in window)) { $('#cvMsg').textContent=t('convErr')+': WebCodecs'; $('#cvPick').disabled=true; } },
-  async pick(){ const [f]=await pickFiles('video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v'); if(!f) return; this.file=f; $('#cvInfo').textContent=f.name+' · '+(f.size/1048576).toFixed(0)+' MB';
+  async pick(force){ if(Gallery.native()&&!force){ Gallery.open('convert'); return; } const [f]=await pickFiles('video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v'); if(f) this.setFile(f); },
+  async setFile(f){ if(!f) return; this.file=f; $('#cvInfo').textContent=f.name+' · '+(f.size/1048576).toFixed(0)+' MB';
     try{ const {info}=await this.probe(f); const v=info.videoTracks[0]; this.info=info; const a=info.audioTracks[0];
       const fps=v.nb_samples/(v.samples_duration/v.timescale||v.duration/v.timescale);
       $('#cvInfo').textContent=`${f.name} · ${v.video.width}×${v.video.height} · ${v.codec} · ${fps.toFixed(1)} fps · ${fmtT(info.duration/info.timescale)}${a?' · Ton '+a.codec:''}`;

@@ -27,6 +27,15 @@
   <div id="grid" class="grid"></div>
  </section>
 
+ <section id="gallery" class="screen">
+  <header class="top"><button class="ghost" data-back>← <span data-i18n="back"></span></button><h2 id="galTitle" data-i18n="gallery"></h2>
+   <div class="chips" id="galType"><button data-ty="all" data-i18n="g_all"></button><button data-ty="v" data-i18n="g_videos"></button><button data-ty="i" data-i18n="g_photos"></button></div>
+   <div class="grow"></div><button class="pri hidden" id="galAdd"></button><button class="ghost" id="galOther" data-i18n="otherFile"></button></header>
+  <div class="chips scroll" id="galBuckets"></div>
+  <div id="galMsg" class="galmsg hidden"></div>
+  <div id="galGrid" class="ggrid"></div>
+ </section>
+
  <section id="convert" class="screen">
   <header class="top"><button class="ghost" data-back>← <span data-i18n="back"></span></button><h2 data-i18n="convert"></h2></header>
   <div class="conv">
@@ -69,4 +78,5 @@
 <script src="lib/mp4-muxer.js"></script>
 <script src="js/convert.js"></script>
 <script src="js/app.js"></script>
+<script src="js/gallery.js"></script>
 </body></html>

@@ -63,3 +63,24 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .h .mid{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:13px;color:#fff;background:#000a;padding:6px 12px;border-radius:10px;white-space:nowrap}
 .toast{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);background:#000c;border:1px solid var(--line);padding:8px 14px;border-radius:12px;font-size:14px;pointer-events:none}
 @media (max-height:420px){.tiles{max-height:none}.tile i{font-size:28px}}
+
+/* Galerie */
+.chips{display:flex;gap:8px;align-items:center}
+.chips button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 14px;white-space:nowrap;cursor:pointer}
+.chips button.on{background:#4c58e0;border-color:#7c8cff}
+.chips.scroll{overflow-x:auto;padding-bottom:8px;margin-bottom:4px;flex-shrink:0;scrollbar-width:none}
+.chips.scroll::-webkit-scrollbar{display:none}
+.chips button em{font-style:normal;color:var(--mut);margin-left:6px;font-size:12px}
+.chips button.on em{color:#dfe3ff}
+.ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;padding-bottom:20px}
+.ggrid h4{grid-column:1/-1;margin:12px 0 2px;color:#cfd3ee;font-size:14px;font-weight:600}
+.gi{position:relative;aspect-ratio:16/10;border-radius:12px;overflow:hidden;background:#151926;border:2px solid transparent;cursor:pointer}
+.gi img{width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .2s}
+.gi img.ok{opacity:1}
+.gi .dur{position:absolute;right:6px;bottom:6px;background:#000b;padding:2px 7px;border-radius:6px;font-size:12px;font-variant-numeric:tabular-nums}
+.gi .ty{position:absolute;left:6px;top:6px;background:#000a;padding:1px 6px;border-radius:6px;font-size:12px}
+.gi .nm{position:absolute;left:0;right:0;bottom:0;padding:16px 8px 5px;font-size:11px;color:#d6daf0;background:linear-gradient(transparent,#000c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:64px}
+.gi.sel{border-color:#7c8cff}.gi.sel::after{content:'✓';position:absolute;right:6px;top:6px;width:26px;height:26px;border-radius:50%;background:#5866ff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.galmsg{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:10px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+#gallery{padding-top:0}#gallery .top{position:sticky;top:0;z-index:3;background:var(--bg);padding-top:14px;margin-bottom:6px}
+#galBuckets{position:sticky;top:62px;z-index:3;background:var(--bg)}
