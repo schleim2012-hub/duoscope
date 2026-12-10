@@ -12,7 +12,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const stack=['home'];
 function show(id){ $$('.screen').forEach(s=>s.classList.toggle('on',s.id===id)); }
 function go(id){ stack.push(id); show(id); if(id==='album') Album.render(); if(id==='settings') buildSettings(); if(id==='help') buildHelp(); if(id==='convert') Conv.screen(); }
-window.goBack=()=>{ if(Player.active){ Player.close(); return true; } if(Conv.running) return true; if(stack.length>1){ stack.pop(); show(stack[stack.length-1]); return true; } return false; };
+window.goBack=()=>{ if(!$('#dlg').classList.contains('hidden')){ Dlg.hide(); return true; } if(Player.active){ Player.close(); return true; } if(Conv.running) return true; if(stack.length>1){ stack.pop(); show(stack[stack.length-1]); return true; } return false; };
 function pickFiles(accept,multiple){ return new Promise(res=>{ const i=$('#fileIn'); i.value=''; i.accept=accept; i.multiple=!!multiple; i.onchange=()=>res([...i.files]); i.click(); }); }
 
 // ---------- Speichern (Galerie) ----------
@@ -69,24 +69,32 @@ const Player={
     const rs=()=>{ const dpr=Math.min(window.devicePixelRatio||1,3); let w=Math.round(c.clientWidth*dpr), h=Math.round(c.clientHeight*dpr); const k=Math.min(1,3840/Math.max(w,1)); c.width=Math.max(2,Math.round(w*k)); c.height=Math.max(2,Math.round(h*k)); this.dirty=true; if(this.active) this.buildHud(); };
     new ResizeObserver(rs).observe(c); addEventListener('resize',rs);
     this.gestures(c);
-    $('#hud').addEventListener('click',e=>{ const b=e.target.closest('[data-act]'); if(b){ e.stopPropagation(); this.act(b.dataset.act,b); this.poke(); } });
+    $('#hud').addEventListener('click',e=>{ const b=e.target.closest('[data-act]'); if(b){ e.stopPropagation(); this.act(b.dataset.act,b); if(!(b.dataset.act==='slide'&&this.slide)) this.poke(); } });
     $('#hud').addEventListener('input',e=>{ const k=e.target.dataset.k; if(k){ this.setOpt(k,e.target.type==='range'?parseFloat(e.target.value):e.target.value); this.poke(); }
       if(e.target.classList.contains('seek')&&this.el&&this.el.duration){ this.el.currentTime=this.el.duration*e.target.value/1000; $$('#hud .seek').forEach(s=>{ if(s!==e.target) s.value=e.target.value; }); } });
     const loop=tm=>{ requestAnimationFrame(loop); this.frame(tm); }; requestAnimationFrame(loop);
   },
   // src: {url, name, size, kind:'video'|'image', img?}  opts: {scene, layout, depth, album}
+  // Videos laufen im nativen 3D-Player (ExoPlayer, streamt jede Länge/jedes Format). Kino & 360° bleiben hier.
+  native(src,opts){ if(!BR||!BR.playNative||src.kind!=='video'||!src.url||String(src.url).startsWith('blob:')) return false;
+    const out=['auto','half','full','2d'].includes(S.output)?S.output:'auto';
+    return BR.playNative(JSON.stringify({url:src.url,name:src.name||'',size:src.size||0,output:out,swap:!!S.swap,layout:opts&&opts.layout||null})); },
   async open(src,opts={}){
     if(!this.R) return;
+    if(src.kind==='video'&&!opts.want&&opts.scene!=='cinema'&&this.native(src,opts)) return;
+    const prevOn=this.hudOn, prevT=this.hudT;
     this.close(true);
     this.active=true; this.kind=src.kind; this.name=src.name||''; this.key=(src.name||'')+'|'+(src.size||0); this.album=opts.album!=null?opts.album:-1;
     const o=this.R.o; Object.assign(o,{output:S.output,swap:S.swap,strength:S.strength,focus:S.focus,dist:S.dist,size:S.size,bright:S.bright,seat:S.seat,zoom:1,depthMode:0,scene:'screen',layout:'mono'});
     this.view0(); this.smoother.reset(); this.subs=null; this.R.setSubtitle(null); this.photoDepth=null; this.R.hasSrc=false;
-    show('player'); this.hudOn=true; this.panel=false; this.buildHud(); this.poke();
+    show('player'); this.panel=false;
+    if(opts.quiet){ this.hudOn=prevOn&&performance.now()-prevT<4000; this.hudT=prevT; this.buildHud(); } // Diashow: Menü nur nach Tippen
+    else { this.hudOn=true; this.buildHud(); this.poke(); }
     if(src.kind==='video'){
       const v=this.el=document.createElement('video'); v.playsInline=true; v.preload='auto'; v.crossOrigin='anonymous';
       v.style.cssText='position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none'; document.body.appendChild(v);
       v.src=src.url;
-      v.addEventListener('error',()=>{ this.toast(t('unsupported')+(BR&&!S.nativePick&&src.url.startsWith('blob:')?' '+t('tryNative'):'')); },{once:true});
+      v.addEventListener('error',()=>{ if(this.el===v&&this.native(src,{})){ this.close(true); show(stack[stack.length-1]); return; } this.toast(t('unsupported')); },{once:true});
       await new Promise(r=>{ v.addEventListener('loadedmetadata',r,{once:true}); v.addEventListener('error',r,{once:true}); });
       if(!this.active||this.el!==v) return;
       this.R.setSourceSize(v.videoWidth,v.videoHeight); this.applyFormat(detectFormat(this.name,v.videoWidth,v.videoHeight,opts.want),opts);
@@ -226,7 +234,7 @@ const Player={
       case 'subsoff': this.subs=null; this.R.setSubtitle(null); this.dirty=true; break;
       case 'glasses': if(BR){ this.pres?BR.stopPresentation():BR.startPresentation(); } break;
       case 'prev': case 'next': Album.step(a==='next'?1:-1); break;
-      case 'slide': if(this.slide){ this.slide=0; clearInterval(this.slideT); } else { this.slide=1; this.slideT=setInterval(()=>Album.step(1,true),7000); } break;
+      case 'slide': if(this.slide){ this.slide=0; clearInterval(this.slideT); } else { this.slide=1; this.slideT=setInterval(()=>Album.step(1,true),7000); this.hudOn=false; this.panel=false; } break;
       case 'savesbs': this.saveSbs(); break;
     }
     this.dirty=true; this.updHud();
@@ -318,7 +326,7 @@ const Album={items:[],urls:[],
   async openAt(i,keepSlide){ const it=this.items[i]; if(!it) return; this.idx=i; const url=URL.createObjectURL(it.img); const img=await loadImage(url);
     let depthU8=null; if(it.depth){ const di=await loadImage(URL.createObjectURL(it.depth)); const c=document.createElement('canvas'); c.width=di.width; c.height=di.height; const g=c.getContext('2d'); g.drawImage(di,0,0); const px=g.getImageData(0,0,c.width,c.height).data; const u=new Uint8Array(c.width*c.height); for(let k=0;k<u.length;k++) u[k]=px[k*4]; depthU8=[u,c.width,c.height]; }
     const slide=Player.slide, keepScene=Player.active?Player.R.o.scene:null, keepOut=Player.active?Player.R.o.output:null;
-    await Player.open({kind:'image',img,name:it.name},{album:i,layout:it.layout,scene:it.scene||(keepScene&&!keepScene.startsWith('sphere')?keepScene:null),depthU8});
+    await Player.open({kind:'image',img,name:it.name},{album:i,layout:it.layout,scene:it.scene||(keepScene&&!keepScene.startsWith('sphere')?keepScene:null),depthU8,quiet:!!(keepSlide&&slide)||this.quietNext});
     if(keepSlide&&slide){ Player.slide=1; Player.slideT=setInterval(()=>Album.step(1,true),7000); Player.updHud(); } },
   step(d,keep){ if(!this.items.length) return; this.openAt((this.idx+d+this.items.length)%this.items.length,keep); }
 };
@@ -334,27 +342,44 @@ function buildSettings(){
     sel('gyro360',t('gyro360'),[['true',t('on')],['false',t('off')]]),
     sel('gyroCin',t('gyroCin'),[['true',t('on')],['false',t('off')]]),
     sel('presAuto',t('extUse'),[['true',t('on')],['false',t('off')]]),
-    sel('nativePick',t('nativePick'),[['false',t('off')],['true',t('on')]]),
     sel('lang',t('lang'),[['de','Deutsch'],['en','English']])
-  ].join('')+`<p class="muted small" style="grid-column:1/-1">Duoscope 1.1 · KI-Tiefe: Depth Anything V2 Small (Apache-2.0) · ONNX Runtime Web (MIT)</p>`;
+  ].join('')+`<p class="muted small" style="grid-column:1/-1">Duoscope 1.2 · Player: AndroidX Media3/ExoPlayer (Apache-2.0) · KI-Tiefe: Depth Anything V2 Small (Apache-2.0) · ONNX Runtime Web (MIT)</p>`;
   f.querySelectorAll('[data-s]').forEach(e=>e.onchange=()=>{ const k=e.dataset.s; let v=e.value; if(v==='true') v=true; else if(v==='false') v=false; else if(!isNaN(+v)&&k!=='lang') v=+v; S[k]=v; saveS(); if(k==='lang'){ LANG=v; applyI18n(); buildSettings(); } });
 }
 function buildHelp(){
   $('#helpText').innerHTML=LANG==='de'?`
   <h3>1. Brille anschließen</h3><ul><li>Brille per USB-C direkt ans Handy stecken. Das Handy-Bild erscheint in der Brille.</li><li>Samsung: Wenn DeX startet, in den Schnelleinstellungen auf „Bildschirm spiegeln“ umstellen (oder DeX-Autostart aus).</li></ul>
   <h3>2. 3D-Modus an der Brille</h3><ul><li>Rokid Max 2: Helligkeitstaste am rechten Bügel <b>1,5 s halten</b> = 3D-Modus 1 (für Spiegeln, passt zur Einstellung „Auto/SBS halb“). Weiter halten (ca. 4 s) = 3D-Modus 2 (3840×1080, „SBS voll“). Nochmal halten = zurück zu 2D.</li><li>Andere Brillen (Xreal, Viture …): jeweils „3D/SBS-Modus“ einschalten.</li></ul>
-  <h3>3. In der App</h3><ul><li><b>Video in 3D</b>: Film auswählen – er läuft sofort als Leinwand vor dir. Der Film wird nur einmal dekodiert und von der Grafikkarte für beide Augen gezeichnet – keine doppelte Datei, kaum Mehrverbrauch.</li>
+  <h3>3. In der App</h3><ul><li><b>Video in 3D</b>: Film auswählen – er läuft sofort im 3D-Player (ExoPlayer). Die Datei wird gestreamt, nicht in den Speicher geladen – Filme jeder Länge, MP4/MKV/WebM/MOV/AVI/TS mit H.264, H.265, VP9, AV1 (soweit das Handy sie dekodiert). Einmal dekodiert, die Grafikkarte zeichnet beide Augen – keine doppelte Datei. 3D-Knopf: <i>2D</i> · <i>Versatz</i> (ganze Leinwand in die Tiefe) · <i>Live-Tiefe</i> (sparsame Tiefen-Schätzung live).</li>
+  <li><b>Link / Stream</b>: Direkte Video-Links und Streams (HLS .m3u8, DASH .mpd, MP4 …) laufen ohne Herunterladen im 3D-Player. YouTube- und Web-Links öffnen im eingebauten 3D-Browser – die Webseite erscheint live in 3D auf der Brille. Auch per „Teilen → Duoscope 3D-Browser“ aus der YouTube-App.</li>
+  <li><b>3D für alle Apps</b>: Wie der 3D-Schalter früherer 3D-Handys – der Handy-Bildschirm wird live in 3D auf die Brille gebracht (YouTube, Browser, jede App). Schalter: Kachel „3D-Bildschirm“ in den Schnelleinstellungen oder der schwebende 3D-Knopf (Tippen = 3D an/aus, lange drücken = beenden). Kopiergeschützte Apps wie Netflix bleiben schwarz (Android-Sperre).</li>
   <li><b>3D-Knopf</b> (bei normalen 2D-Filmen): <i>Aus</i> = flache Leinwand im Raum · <i>Leicht</i> = sparsame Tiefen-Schätzung direkt auf der Grafikkarte · <i>KI</i> = echte KI-Tiefe live in Spar-Qualität (wird alle ~0,7 s aktualisiert, Handy wird wärmer).</li>
   <li><b>Format</b>: Für echte 3D-Filme (SBS halb/voll, Oben/Unten). Wird am Dateinamen (z. B. „HSBS“, „3D“, „OU“) meist automatisch erkannt.</li>
   <li><b>Szene</b>: Leinwand · Kino (dunkler Saal) · 360° · 180°. Im Kino und bei 360° kannst du mit dem Finger wischen oder das Handy bewegen (Handy-Bewegung im ⚙-Menü).</li>
   <li><b>⚙-Menü</b>: Tiefe, Tiefen-Ebene, Leinwand-Abstand, Bildgröße, Sitzreihe, Sichtfeld, Helligkeit, Zoom, Augen tauschen, Untertitel (.srt), Ausgabe (SBS halb/voll, 2D, Rot/Cyan, Wackel-3D).</li>
   <li><b>Gesten</b>: Tippen = Menü ein/aus · Doppeltipp links/rechts = 10 s zurück/vor · Doppeltipp Mitte = Pause · Wischen = spulen bzw. umsehen · Zwei Finger = Größe/Zoom.</li>
   <li><b>3D-Fotoalbum</b>: Fotos hinzufügen – die KI berechnet einmalig die Tiefe (ein paar Sekunden pro Foto). Danach Ansehen, Diashow, Wischen zum Blättern und „Als 3D-Bild speichern“ (SBS-JPEG in Bilder/Duoscope).</li>
-  <li><b>Video umwandeln</b>: Rechnet ein MP4 Bild für Bild mit KI-Tiefe in eine 3D-SBS-Datei (Filme/Duoscope). Dauert lange (Richtwert: 1 Minute Film = 10–60 Minuten) – ideal für kurze Clips. Bildschirm bleibt dabei an; App im Vordergrund lassen.</li>
+  <li><b>Video umwandeln</b>: Macht aus einem 2D-Video eine 3D-SBS-Datei (Filme/Duoscope). <i>Live-Tiefe</i>: auf der Grafikkarte, als Stream ohne Längenlimit, alle Formate, läuft auch bei ausgeschaltetem Bildschirm, Fortschritt + Abbrechen. <i>KI-Tiefe</i>: beste Qualität, aber sehr langsam (1 Minute Film = 10–60 Minuten), nur MP4/MOV, App im Vordergrund lassen.</li>
   <li><b>Brille als eigenes Display</b>: Erkennt das Handy die Brille als separates Display, zeigt die App das Bild nur auf der Brille und das Handy wird zur Fernbedienung.</li></ul>
-  <h3>Gut zu wissen</h3><ul><li>Abspielbar ist, was das Handy selbst abspielen kann: MP4/WebM/MKV mit H.264, H.265/HEVC, VP9, AV1; Ton AAC/MP3/Opus. AC3/DTS-Ton geht oft nicht.</li><li>Die Handy-Bewegung misst das Handy, nicht deinen Kopf (die Brille hat ohne Station keinen Kopf-Sensor für Apps).</li><li>Die Wiedergabe-Position wird gemerkt und beim nächsten Öffnen fortgesetzt. Videos können auch aus der Galerie per „Öffnen mit → Duoscope“ gestartet werden.</li></ul>`:
+  <h3>Gut zu wissen</h3><ul><li>Abspielbar ist, was das Handy selbst dekodieren kann: MP4/MKV/WebM/MOV/AVI/TS mit H.264, H.265/HEVC, VP9, AV1; Ton AAC/MP3/Opus/FLAC. AC3/DTS-Ton geht je nach Handy nicht.</li><li>Die Handy-Bewegung misst das Handy, nicht deinen Kopf (die Brille hat ohne Station keinen Kopf-Sensor für Apps).</li><li>Die Wiedergabe-Position wird gemerkt und beim nächsten Öffnen fortgesetzt. Videos können auch aus der Galerie per „Öffnen mit → Duoscope“ gestartet werden.</li></ul>`:
   `<h3>1. Connect glasses</h3><ul><li>Plug the glasses into the phone via USB-C (DisplayPort). On Samsung choose “screen mirroring” instead of DeX.</li></ul><h3>2. 3D mode on the glasses</h3><ul><li>Enable the glasses' 3D/SBS mode (Rokid: hold the brightness button). Half SBS for mirroring, full SBS for 3840×1080.</li></ul><h3>3. In the app</h3><ul><li>3D video plays your files directly – decoded once, drawn for both eyes by the GPU.</li><li>3D button: Off (flat screen) · Light (GPU depth heuristic) · AI (live AI depth, eco quality).</li><li>Scenes: screen, cinema, 360°, 180°. Album: AI depth for photos, save as SBS. Convert: offline AI 3D conversion to SBS MP4 (slow, best quality).</li></ul>`;
 }
+
+// ---------- Dialoge: Link öffnen, 3D für alle Apps ----------
+const Dlg={
+  show(id){ $('#dlg').classList.remove('hidden'); ['dlgLink','dlgS3d'].forEach(x=>$('#'+x).classList.toggle('hidden',x!==id)); },
+  hide(){ $('#dlg').classList.add('hidden'); },
+  isMedia(u){ return /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mpg|mpeg|wmv|flv|3gp|m3u8|mpd)(\?|#|$)/i.test(u); },
+  link(){ if(!BR||!BR.openLink){ alert('Nur in der Android-App'); return; } this.show('dlgLink'); const i=$('#linkIn'); i.value=''; setTimeout(()=>i.focus(),50);
+    const go=stream=>{ let u=i.value.trim(); if(!u) return; if(!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u=(/\s/.test(u)||!u.includes('.'))?'https://duckduckgo.com/?q='+encodeURIComponent(u):'https://'+u; this.hide(); BR.openLink(u,!!stream); };
+    $('#linkWeb').onclick=()=>go(false); $('#linkStream').onclick=()=>go(true);
+    i.onkeydown=e=>{ if(e.key==='Enter') go(this.isMedia(i.value)); }; },
+  s3d(){ if(!BR||!BR.screen3D){ alert('Nur in der Android-App'); return; } this.show('dlgS3d'); const on=BR.screen3DRunning(); const b=$('#s3dGo'); b.textContent=on?t('s3dStop'):t('s3dStart');
+    b.onclick=()=>{ BR.screen3D(!on); this.hide(); setTimeout(()=>updS3d(),1500); }; }
+};
+function updS3d(){ if(BR&&BR.screen3DRunning) $('#s3dTile').classList.toggle('on',BR.screen3DRunning()); }
+document.addEventListener('click',e=>{ if(e.target.closest('.dlgX')||e.target.id==='dlg') Dlg.hide(); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) updS3d(); });
 
 // ---------- Start ----------
 function boot(){
@@ -362,14 +387,16 @@ function boot(){
   document.addEventListener('click',e=>{ const g=e.target.closest('[data-go]'); if(g) go(g.dataset.go); if(e.target.closest('[data-back]')) goBack();
     const p=e.target.closest('[data-pick]'); if(p){ if(Gallery.native()) Gallery.open(p.dataset.pick); else pickAndPlay(p.dataset.pick); } });
   $('#addPhotos').onclick=()=>Album.add();
-  $('#slideBtn').onclick=async()=>{ await Album.render(); if(Album.items.length){ await Album.openAt(0); Player.act('slide'); } };
+  $('#slideBtn').onclick=async()=>{ await Album.render(); if(Album.items.length){ Album.quietNext=true; try{ await Album.openAt(0); } finally{ Album.quietNext=false; } Player.act('slide'); } };
+  $('#linkTile').onclick=()=>Dlg.link(); $('#s3dTile').onclick=()=>Dlg.s3d();
   const eb=()=>{ $('#extUse').textContent=(S.presAuto?'✓ ':'')+t('extUse'); $('#extUse').classList.toggle('pri',S.presAuto); $('#extUse').classList.toggle('ghost',!S.presAuto); };
   $('#extUse').onclick=()=>{ S.presAuto=!S.presAuto; saveS(); eb(); }; eb();
   if(BR){ try{ window.onExtDisplay(JSON.parse(BR.displayInfo())); }catch(e){} window.onExternalMedia(); }
+  updS3d();
 }
-window.onNativePicked=json=>{ const m=JSON.parse(json); const k=window.__nativeKind; if(!m) return; Player.open({url:m.url,name:m.name,size:m.size,kind:m.mime.startsWith('image')?'image':'video'},{want:k==='vr'?'vr':null,scene:k==='cinema'?'cinema':undefined}); };
+window.onNativePicked=json=>{ const m=JSON.parse(json); const k=window.__nativeKind; if(!m) return; if(k==='convert'){ Conv.setFile(new UrlFile(m.url,m.name,m.size)); return; } Player.open({url:m.url,name:m.name,size:m.size,kind:m.mime.startsWith('image')?'image':'video'},{want:k==='vr'?'vr':null,scene:k==='cinema'?'cinema':undefined}); };
 async function pickAndPlay(kind,force){
-  if(BR&&S.nativePick&&!force){ window.__nativeKind=kind; BR.pickNative(kind==='vr'?'video/*,image/*':'video/*'); return; }
+  if(BR&&BR.pickNative){ window.__nativeKind=kind; BR.pickNative(kind==='vr'?'video/*,image/*':'video/*'); return; }
   const fs=await pickFiles(kind==='vr'?'video/*,image/*':'video/*'); const f=fs[0]; if(!f) return;
   const url=URL.createObjectURL(f); const isImg=f.type.startsWith('image');
   Player.open({url,name:f.name,size:f.size,kind:isImg?'image':'video'},{want:kind==='vr'?'vr':null,scene:kind==='cinema'?'cinema':undefined});

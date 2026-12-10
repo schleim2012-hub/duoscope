@@ -143,6 +143,7 @@ public class MainActivity extends Activity {
       public void onDisplayRemoved(int id) { if (pres != null && pres.getDisplay().getDisplayId() == id) stopPres(); notifyDisplays(); }
       public void onDisplayChanged(int id) { notifyDisplays(); }
     }, ui);
+    ConvertService.listener = new ConvertService.Listener() { public void onStatus(String j) { js("window.onConvStatus&&onConvStatus(" + JSONObject.quote(j) + ")"); } };
   }
 
   Display extDisplay() {
@@ -294,15 +295,23 @@ public class MainActivity extends Activity {
       String range = null;
       for (Map.Entry<String, String> e : req.entrySet()) if (e.getKey().equalsIgnoreCase("Range")) range = e.getValue();
       long start = 0, end = len - 1;
-      if (range != null && range.startsWith("bytes=")) {
+      boolean suffix = false, single = false;
+      if (range != null && range.startsWith("bytes=") && !range.contains(",") && len > 0) {
         String[] se = range.substring(6).split("-", -1);
-        if (se[0].length() > 0) start = Long.parseLong(se[0].trim());
-        if (se.length > 1 && se[1].trim().length() > 0) end = Math.min(len - 1, Long.parseLong(se[1].trim()));
-        else if (se[0].length() == 0 && se.length > 1) { start = len - Long.parseLong(se[1].trim()); }
+        if (se[0].trim().length() > 0) { start = Long.parseLong(se[0].trim()); single = true; }
+        if (se.length > 1 && se[1].trim().length() > 0) {
+          if (se[0].trim().length() == 0) { suffix = true; start = Math.max(0, len - Long.parseLong(se[1].trim())); }
+          else end = Math.min(len - 1, Long.parseLong(se[1].trim()));
+        }
+      } else range = null;
+      if (len > 0 && start >= len) {
+        afd.close();
+        Map<String, String> h = baseHeaders(); h.put("Content-Range", "bytes */" + len);
+        return new WebResourceResponse("text/plain", "utf-8", 416, "Range Not Satisfiable", h, null);
       }
-      FileInputStream fin = afd.createInputStream();
-      fin.getChannel().position(afd.getStartOffset() + start);
-      InputStream in = new Limited(fin, end - start + 1);
+      // Android-WebView überspringt bei "bytes=N-" selbst noch einmal N Bytes im Stream (Chromium InputStreamReader).
+      // Darum: Vorspann der Länge N, der nur übersprungen, nie gelesen wird. Ohne das liefen nur kurze Videos.
+      InputStream in = new RangeStream(afd, start, end + 1, (range != null && single && !suffix) ? start : 0);
       Map<String, String> h = baseHeaders();
       h.put("Accept-Ranges", "bytes");
       h.put("Content-Length", String.valueOf(end - start + 1));
@@ -316,12 +325,34 @@ public class MainActivity extends Activity {
       return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", baseHeaders(), null);
     }
   }
-  static class Limited extends InputStream {
-    InputStream in; long left;
-    Limited(InputStream i, long n) { in = i; left = n; }
-    public int read() throws IOException { if (left <= 0) return -1; int r = in.read(); if (r >= 0) left--; return r; }
-    public int read(byte[] b, int o, int l) throws IOException { if (left <= 0) return -1; int r = in.read(b, o, (int) Math.min(l, left)); if (r > 0) left -= r; return r; }
-    public void close() throws IOException { in.close(); }
+  /** Liest Datei-Bereich [pos,end) per positionsgenauem Lesen (pread); optional mit überspringbarem Vorspann. */
+  static class RangeStream extends InputStream {
+    final AssetFileDescriptor afd; final FileChannel ch; final long base; long pos, end, prefix;
+    InputStream seq; // Fallback für nicht-suchbare Quellen (Pipes)
+    RangeStream(AssetFileDescriptor a, long start, long endExcl, long prefixLen) throws IOException {
+      afd = a; base = Math.max(0, a.getStartOffset()); pos = start; end = endExcl; prefix = prefixLen;
+      FileChannel c = null;
+      try { c = new FileInputStream(a.getFileDescriptor()).getChannel(); c.size(); c.read(ByteBuffer.allocate(1), base + start); } catch (Exception e) { c = null; }
+      ch = c;
+      if (ch == null) { seq = a.createInputStream(); long sk = start; while (sk > 0) { long r = seq.skip(sk); if (r <= 0) break; sk -= r; } }
+    }
+    @Override public int available() { long t = prefix + Math.max(0, end - pos); return t > Integer.MAX_VALUE ? 0 : (int) t; }
+    @Override public long skip(long n) throws IOException {
+      if (n <= 0) return 0;
+      if (prefix > 0) { long s = Math.min(Math.min(n, prefix), Integer.MAX_VALUE); prefix -= s; return s; }
+      long s = Math.min(Math.min(n, end - pos), Integer.MAX_VALUE); if (s <= 0) return 0;
+      if (seq != null) s = seq.skip(s);
+      pos += s; return s;
+    }
+    @Override public int read() throws IOException { byte[] b = new byte[1]; int r = read(b, 0, 1); return r < 0 ? -1 : b[0] & 0xff; }
+    @Override public int read(byte[] b, int off, int l) throws IOException {
+      if (pos >= end) return -1;
+      int want = (int) Math.min(l, end - pos);
+      int r = seq != null ? seq.read(b, off, want) : ch.read(ByteBuffer.wrap(b, off, want), base + pos);
+      if (r <= 0) return -1;
+      pos += r; return r;
+    }
+    @Override public void close() throws IOException { try { if (seq != null) seq.close(); } finally { afd.close(); } }
   }
   long querySize(Uri u) {
     try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.SIZE}, null, null, null)) { if (c != null && c.moveToFirst()) return c.getLong(0); } catch (Exception e) {}
@@ -342,6 +373,13 @@ public class MainActivity extends Activity {
       o.put("url", ORIGIN + "/media/" + id); o.put("name", name); o.put("mime", mime); o.put("size", querySize(u));
       return o.toString();
     } catch (Exception e) { return "null"; }
+  }
+  /** appassets-URL (/media/N) → Original-Uri; http(s) bleibt wie es ist. */
+  Uri urlToUri(String url) {
+    if (url == null) return null;
+    if (url.startsWith(ORIGIN + "/media/")) { try { int id = Integer.parseInt(url.substring((ORIGIN + "/media/").length()).split("[/.?]")[0]); return media.get(id); } catch (Exception e) { return null; } }
+    if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("content://")) return Uri.parse(url);
+    return null;
   }
   final ArrayList<String> pending = new ArrayList<>();
   void handleIntent(Intent i) {
@@ -483,6 +521,65 @@ public class MainActivity extends Activity {
         } catch (Exception e) {}
       } });
     }
+    // ---- Nativer Player (ExoPlayer), Links, 3D-Bildschirm, native Umwandlung ----
+    @JavascriptInterface public boolean playNative(String json) {
+      try {
+        JSONObject o = new JSONObject(json);
+        Uri u = urlToUri(o.optString("url"));
+        if (u == null) return false;
+        final Intent i = new Intent(MainActivity.this, PlayerActivity.class).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.putExtra("name", o.optString("name", "Video")); i.putExtra("size", o.optLong("size", 0));
+        if (o.has("output")) i.putExtra("output", o.optString("output"));
+        if (o.has("swap")) i.putExtra("swap", o.optBoolean("swap"));
+        if (o.has("layout") && !o.isNull("layout")) i.putExtra("layout", o.optString("layout"));
+        ui.post(new Runnable() { public void run() { startActivity(i); } });
+        return true;
+      } catch (Exception e) { return false; }
+    }
+    @JavascriptInterface public void openLink(String url, boolean stream) {
+      final String u = url.trim();
+      final Intent i;
+      if (stream) i = new Intent(MainActivity.this, PlayerActivity.class).setData(Uri.parse(u)).putExtra("name", Uri.parse(u).getLastPathSegment() == null ? u : Uri.parse(u).getLastPathSegment());
+      else i = new Intent(MainActivity.this, BrowserActivity.class).putExtra("url", u);
+      ui.post(new Runnable() { public void run() { startActivity(i); } });
+    }
+    @JavascriptInterface public void screen3D(final boolean on) {
+      ui.post(new Runnable() { public void run() {
+        if (on) startActivity(new Intent(MainActivity.this, ProjectionRequestActivity.class));
+        else stopService(new Intent(MainActivity.this, Screen3DService.class));
+      } });
+    }
+    @JavascriptInterface public boolean screen3DRunning() { return Screen3DService.running(); }
+    @JavascriptInterface public boolean convertNative(String json) {
+      try {
+        JSONObject o = new JSONObject(json);
+        Uri u = urlToUri(o.optString("url"));
+        if (u == null || ConvertService.running()) return false;
+        Intent i = new Intent(MainActivity.this, ConvertService.class).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.putExtra("out", o.optString("out", "Duoscope_3D.mp4")); i.putExtra("full", o.optBoolean("full")); i.putExtra("strength", (float) o.optDouble("strength", 0.03));
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        return true;
+      } catch (Exception e) { return false; }
+    }
+    @JavascriptInterface public void convertCancel() { startService(new Intent(MainActivity.this, ConvertService.class).setAction(ConvertService.ACT_CANCEL)); }
+    @JavascriptInterface public void convertStop() { startService(new Intent(MainActivity.this, ConvertService.class).setAction(ConvertService.ACT_STOP)); }
+    @JavascriptInterface public String convertStatus() { return ConvertService.lastStatus; }
+    @JavascriptInterface public String probeMedia(String url) {
+      Uri u = urlToUri(url); if (u == null) return "null";
+      android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+      try {
+        r.setDataSource(MainActivity.this, u);
+        JSONObject o = new JSONObject();
+        o.put("w", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+        o.put("h", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+        o.put("rot", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
+        o.put("dur", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
+        o.put("mime", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE));
+        o.put("audio", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO));
+        return o.toString();
+      } catch (Exception e) { return "null"; } finally { try { r.release(); } catch (Exception e) {} }
+    }
     @JavascriptInterface public void exitApp() { ui.post(new Runnable() { public void run() { finish(); } }); }
     // Speichern in Galerie (Movies/Duoscope bzw. Pictures/Duoscope)
     @JavascriptInterface public int saveBegin(String name, String mime) {
@@ -552,7 +649,7 @@ public class MainActivity extends Activity {
   @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
   @Override protected void onPause() { super.onPause(); js("window.onAppPause&&onAppPause()"); if (pres == null) web.onPause(); }
   @Override protected void onResume() { super.onResume(); web.onResume(); notifyDisplays(); }
-  @Override protected void onDestroy() { stopPres(); super.onDestroy(); }
+  @Override protected void onDestroy() { ConvertService.listener = null; stopPres(); super.onDestroy(); }
   @Override public void onBackPressed() {
     web.evaluateJavascript("window.goBack&&window.goBack()", new ValueCallback<String>() { public void onReceiveValue(String v) { if (!"true".equals(v)) finish(); } });
   }

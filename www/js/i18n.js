@@ -2,6 +2,12 @@
 'use strict';
 const I18N={
 de:{
+ link:'Link / Stream', linkD:'YouTube, Webseiten und Video-Streams direkt in 3D', screen3d:'3D für alle Apps', screen3dD:'Wie ein 3D-Handy: YouTube & Co. live in 3D auf der Brille',
+ linkTitle:'Link öffnen', linkHint:'YouTube- und Web-Links laufen im eingebauten 3D-Browser. Direkte Video-Links (MP4, MKV, WebM, M3U8/HLS, MPD/DASH …) laufen als Stream im 3D-Player – ohne Herunterladen.', openBrowser:'Im 3D-Browser öffnen', playStream:'Als Video-Stream abspielen',
+ s3dTitle:'3D für alle Apps', s3dText:'Duoscope nimmt den Handy-Bildschirm live auf und zeigt ihn als 3D-Bild (SBS) auf der Brille – YouTube, Browser, Galerie, jede App. Das Handy bleibt ganz normal bedienbar. Ein schwebender 3D-Knopf schaltet 3D an/aus (lange drücken = beenden). Voraussetzung: Die Brille ist als zweites Display angeschlossen und im 3D-Modus.',
+ drmNote:'Hinweis: Kopiergeschützte Apps (z. B. Netflix, Disney+, Prime Video) sperren die Bildschirmaufnahme aus Sicherheitsgründen – dort bleibt das Bild schwarz. Das ist eine Android-Sperre und lässt sich nicht umgehen.',
+ s3dTip:'Tipp: In den Schnelleinstellungen (zweimal von oben wischen → Stift) die Kachel „3D-Bildschirm“ hinzufügen – dann geht 3D an/aus mit einem Tipp, wie beim 3D-Schalter früherer 3D-Handys.', s3dStart:'3D-Bildschirm starten', s3dStop:'3D-Bildschirm beenden', close:'Schließen',
+ cvMode:'Verfahren', cm_gpu:'Live-Tiefe (schnell, jede Länge, alle Formate)', cm_ai:'KI-Tiefe (beste Qualität, sehr langsam, nur MP4/MOV)', pickAny:'Video auswählen', running:'Läuft …',
  appSub:'3D & VR für AR-Brillen', play:'Video in 3D', playD:'Filme vom Handy direkt in 3D – ohne doppelte Dateien',
  album:'3D-Fotoalbum', albumD:'Fotos mit KI-Tiefe in 3D ansehen und speichern', cinema:'Virtuelles Kino', cinemaD:'Großer dunkler Kinosaal mit Leinwand',
  vr:'180° / 360° VR', vrD:'Rundum-Videos und -Fotos mit Umsehen', convert:'Video umwandeln', convertD:'2D-Video in beste 3D-Qualität als SBS-Datei',
@@ -22,6 +28,12 @@ de:{
  depthCalc:'Tiefe wird berechnet …', gallery:'Galerie', g_all:'Alle', g_videos:'Videos', g_photos:'Fotos', allAlbums:'Alle Alben', otherFile:'Andere Datei …', today:'Heute', yesterday:'Gestern', thisWeek:'Diese Woche', permNeed:'Duoscope braucht Zugriff auf deine Fotos und Videos, um sie als Galerie mit Vorschaubildern zu zeigen.', permBtn:'Zugriff erlauben', permDenied:'Kein Zugriff erteilt. Du kannst den Zugriff in den Android-Einstellungen erlauben oder „Andere Datei …“ nutzen.', permPartial:'Nur ausgewählte Medien freigegeben.', permMore:'Mehr freigeben', loading:'Lade Galerie …', noMedia:'Keine Medien gefunden.', addN:'Hinzufügen', chooseVideo:'Video wählen', choosePhotos:'Fotos wählen', nativePick:'Alternativer Dateizugriff (falls Videos nicht starten)', tryNative:'Tipp: Einstellungen → Alternativer Dateizugriff.', photo3d:'Foto in 3D', stereoPhoto:'3D-Foto (SBS)'
 },
 en:{
+ link:'Link / stream', linkD:'YouTube, websites and video streams directly in 3D', screen3d:'3D for all apps', screen3dD:'Like a 3D phone: YouTube & co. live in 3D on the glasses',
+ linkTitle:'Open link', linkHint:'YouTube and web links open in the built-in 3D browser. Direct video links (MP4, MKV, WebM, M3U8/HLS, MPD/DASH …) stream in the 3D player – no download.', openBrowser:'Open in 3D browser', playStream:'Play as video stream',
+ s3dTitle:'3D for all apps', s3dText:'Duoscope captures the phone screen live and shows it as 3D (SBS) on the glasses – YouTube, browser, gallery, any app. The phone stays fully usable. A floating 3D button toggles 3D (long press = stop). Requires the glasses connected as a second display and in 3D mode.',
+ drmNote:'Note: copy-protected apps (e.g. Netflix, Disney+, Prime Video) block screen capture for security reasons – they stay black. This is an Android restriction.',
+ s3dTip:'Tip: add the “3D-Bildschirm” tile in Quick Settings to toggle 3D with one tap.', s3dStart:'Start 3D screen', s3dStop:'Stop 3D screen', close:'Close',
+ cvMode:'Method', cm_gpu:'Live depth (fast, any length, all formats)', cm_ai:'AI depth (best quality, very slow, MP4/MOV only)', pickAny:'Choose video', running:'Running …',
  appSub:'3D & VR for AR glasses', play:'3D video', playD:'Watch your phone videos in 3D – no duplicate files',
  album:'3D photo album', albumD:'View and save photos in 3D with AI depth', cinema:'Virtual cinema', cinemaD:'Big dark theater with a huge screen',
  vr:'180° / 360° VR', vrD:'Immersive videos and photos, look around', convert:'Convert video', convertD:'Turn 2D video into best-quality 3D SBS file',

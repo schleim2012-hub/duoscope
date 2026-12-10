@@ -1,16 +1,44 @@
 // Vorab-Umwandlung: MP4 -> (WebCodecs-Decoder) -> KI-Tiefe -> SBS rendern -> H.264-Encoder -> MP4 (Ton AAC wird übernommen)
 'use strict';
-const Conv={file:null,info:null,running:false,stopReq:false,cancelReq:false,
-  screen(){ const n=$('#cvNote'); n.textContent=LANG==='de'?'Hinweis: Die KI rechnet jedes Bild einzeln – das dauert. Richtwert auf dem Handy: 1 Minute Film ≈ 10 Min. (Schnell) bis 60 Min. (Beste). „Stoppen & speichern“ behält den fertigen Teil. App dabei im Vordergrund lassen.':'Note: AI processes every frame – this is slow. “Stop & save” keeps the finished part.';
-    $('#cvPick').onclick=()=>this.pick(); $('#cvStart').onclick=()=>this.run(); $('#cvStop').onclick=()=>{ this.stopReq=true; }; $('#cvCancel').onclick=()=>{ this.cancelReq=true; };
-    if(!('VideoEncoder' in window)) { $('#cvMsg').textContent=t('convErr')+': WebCodecs'; $('#cvPick').disabled=true; } },
-  async pick(force){ if(Gallery.native()&&!force){ Gallery.open('convert'); return; } const [f]=await pickFiles('video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v'); if(f) this.setFile(f); },
-  async setFile(f){ if(!f) return; this.file=f; $('#cvInfo').textContent=f.name+' · '+(f.size/1048576).toFixed(0)+' MB';
+const Conv={file:null,info:null,running:false,stopReq:false,cancelReq:false,nativeRun:false,
+  mode(){ return $('#cvMode').value; },
+  screen(){ const n=$('#cvNote');
+    $('#cvPick').textContent=t('pickAny');
+    $('#cvPick').onclick=()=>this.pick(); $('#cvStart').onclick=()=>this.run();
+    $('#cvStop').onclick=()=>{ if(this.nativeRun) BR.convertStop(); else this.stopReq=true; }; $('#cvCancel').onclick=()=>{ if(this.nativeRun) BR.convertCancel(); else this.cancelReq=true; };
+    const upd=()=>{ const ai=this.mode()==='ai'; $('#cvQL').classList.toggle('hidden',!ai);
+      n.textContent=LANG==='de'?(ai?'KI-Tiefe: Die KI rechnet jedes Bild einzeln – sehr langsam (1 Minute Film ≈ 10–60 Min.), nur MP4/MOV, App im Vordergrund lassen. „Stoppen & speichern“ behält den fertigen Teil.'
+        :'Live-Tiefe: Umwandlung direkt auf der Grafikkarte, Bild für Bild als Stream – ohne Längenlimit, für alle Formate, die das Handy abspielen kann. Läuft auch bei ausgeschaltetem Bildschirm weiter (Fortschritt in der Benachrichtigung). Fertige Datei: Filme/Duoscope.')
+        :(ai?'AI depth: every frame is processed by the AI – very slow, MP4/MOV only.':'Live depth: GPU conversion as a stream – no length limit, all formats the phone can play. Output: Movies/Duoscope.'); };
+    $('#cvMode').onchange=upd;
+    if(!(BR&&BR.convertNative)){ $('#cvMode').value='ai'; $('#cvMode').disabled=true; }
+    upd();
+    if(BR&&BR.convertStatus){ try{ const st=JSON.parse(BR.convertStatus()); if(st.state==='run'){ this.nativeRun=true; this.running=true; this.ui(true); this.prog(st.p,st.msg); } }catch(e){} }
+    if(!('VideoEncoder' in window)&&!(BR&&BR.convertNative)) { $('#cvMsg').textContent=t('convErr')+': WebCodecs'; $('#cvPick').disabled=true; } },
+  async pick(force){ if(Gallery.native()&&!force){ Gallery.open('convert'); return; }
+    if(BR&&BR.pickNative){ window.__nativeKind='convert'; BR.pickNative('video/*'); return; }
+    const [f]=await pickFiles('video/mp4,video/quicktime,video/x-m4v,.mp4,.mov,.m4v'); if(f) this.setFile(f); },
+  async setFile(f){ if(!f) return; this.file=f; $('#cvInfo').textContent=f.name+' · '+(f.size/1048576).toFixed(0)+' MB'; $('#cvMsg').textContent='';
+    if(BR&&BR.probeMedia&&f.url){ // Android liest die Eckdaten selbst (alle Formate)
+      let m=null; try{ m=JSON.parse(BR.probeMedia(f.url)); }catch(e){}
+      if(m&&m.w){ const rot=+m.rot||0; const w=rot%180?m.h:m.w, h=rot%180?m.w:m.h;
+        $('#cvInfo').textContent=`${f.name} · ${w}×${h} · ${fmtT((+m.dur||0)/1000)}${m.audio==='yes'?' · Ton':''} · ${(f.size/1048576).toFixed(0)} MB`; $('#cvStart').disabled=false; return; }
+      $('#cvMsg').textContent=t('convErr')+': '+(LANG==='de'?'Datei nicht lesbar':'file not readable'); $('#cvStart').disabled=true; return; }
     try{ const {info}=await this.probe(f); const v=info.videoTracks[0]; this.info=info; const a=info.audioTracks[0];
       const fps=v.nb_samples/(v.samples_duration/v.timescale||v.duration/v.timescale);
       $('#cvInfo').textContent=`${f.name} · ${v.video.width}×${v.video.height} · ${v.codec} · ${fps.toFixed(1)} fps · ${fmtT(info.duration/info.timescale)}${a?' · Ton '+a.codec:''}`;
       $('#cvStart').disabled=false; $('#cvMsg').textContent=''; }
     catch(e){ $('#cvMsg').textContent=t('convErr')+': '+e.message; $('#cvStart').disabled=true; } },
+  // Native Umwandlung (Android: MediaCodec + OpenGL + MediaMuxer, Vordergrund-Dienst)
+  runNative(){ const f=this.file, fmt=$('#cvFmt').value, strength=parseFloat($('#cvStr').value);
+    const out=f.name.replace(/\.[^.]+$/,'')+(fmt==='full'?'_3D_FSBS.mp4':'_3D_HSBS.mp4');
+    if(!BR.convertNative(JSON.stringify({url:f.url,out,full:fmt==='full',strength}))){ $('#cvMsg').textContent=t('convErr'); return; }
+    this.nativeRun=true; this.running=true; this.ui(true); this.prog(0,t('running')); $('#cvMsg').textContent=''; },
+  onStatus(st){ if(!this.nativeRun) return;
+    if(st.state==='run'){ this.prog(st.p,st.msg); return; }
+    this.nativeRun=false; this.running=false; this.ui(false);
+    if(st.state==='done'){ this.prog(1,'100%'); $('#cvProg').classList.remove('hidden'); }
+    $('#cvMsg').textContent=st.state==='cancel'?t('cancel')+' ✓':st.msg; },
   // MP4 einlesen bis Metadaten bereit
   probe(f){ return new Promise(async(res,rej)=>{ const mp4=MP4Box.createFile(); let done=false; let off=0; mp4.onReady=info=>{ done=true; res({mp4,info,get off(){ return off; }}); }; mp4.onError=e=>{ done=true; rej(new Error(String(e))); };
     const CH=4<<20; while(!done&&off<f.size){ const ab=await f.slice(off,off+CH).arrayBuffer(); ab.fileStart=off; const nx=mp4.appendBuffer(ab); off=(typeof nx==='number'&&nx>off)?nx:off+ab.byteLength; }
@@ -21,7 +49,8 @@ const Conv={file:null,info:null,running:false,stopReq:false,cancelReq:false,
   ui(state){ $('#cvStart').classList.toggle('hidden',state); $('#cvStop').classList.toggle('hidden',!state); $('#cvCancel').classList.toggle('hidden',!state); $('#cvProg').classList.toggle('hidden',!state); $('#cvPick').disabled=state; },
   prog(fr,msg){ $('#cvProg div').style.width=(fr*100).toFixed(1)+'%'; $('#cvProg span').textContent=msg; },
   async run(){
-    if(this.running||!this.file) return; this.running=true; this.stopReq=this.cancelReq=false; this.ui(true); $('#cvMsg').textContent='';
+    if(this.running||!this.file) return;
+    if(this.mode()==='gpu'&&BR&&BR.convertNative&&this.file.url){ this.runNative(); return; } this.running=true; this.stopReq=this.cancelReq=false; this.ui(true); $('#cvMsg').textContent='';
     const f=this.file, fmt=$('#cvFmt').value, q=$('#cvQ').value, strength=parseFloat($('#cvStr').value);
     let decoder,encoder,writer,R,mp4;
     try{
@@ -77,6 +106,7 @@ const Conv={file:null,info:null,running:false,stopReq:false,cancelReq:false,
       this.running=false; this.ui(false); }
   }
 };
+window.onConvStatus=j=>{ try{ Conv.onStatus(JSON.parse(j)); }catch(e){} };
 class OutWriter{
   constructor(name){ this.name=name; this.size=0; if(BR){ this.id=BR.saveBegin(name,'video/mp4'); if(this.id<0) throw new Error('MediaStore'); } else this.parts=[]; }
   write(d,p){ if(BR){ if(!BR.saveChunk(this.id,p,u8ToB64(d))) throw new Error('Schreibfehler'); } else this.parts.push({p,d:d.slice()}); this.size=Math.max(this.size,p+d.length); }
